@@ -7,6 +7,44 @@
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const clock = { value: 0 };
     const tick = () => { clock.value = reduced.matches ? 0 : time % 8192; };
+    // The old scenery merged every distant mountain, cloud and spruce into
+    // two enormous meshes. Spatial batches preserve all triangles/materials,
+    // but allow Three's normal frustum culling to skip off-camera scenery.
+    // Leave the glacier and its mutable damage buffer completely untouched.
+    function sectorize(root,name) {
+      if(!root||root.userData.vxSectorized)return;
+      for(const source of [...root.children]){
+        if(!source.isMesh||source.geometry.index)continue;
+        const attrib=source.geometry.attributes,pos=attrib.position?.array;
+        if(!pos||pos.length<18000)continue;
+        const buckets=new Map(),unit=Math.PI*2/12;
+        for(let i=0;i<pos.length;i+=9){
+          const mx=(pos[i]+pos[i+3]+pos[i+6])/3,mz=(pos[i+2]+pos[i+5]+pos[i+8])/3;
+          const sector=Math.floor((Math.atan2(mx,mz)+Math.PI)/unit)%12;
+          const ring=mx*mx+mz*mz<62*62?0:1;
+          const k=ring*12+sector;let list=buckets.get(k);if(!list)buckets.set(k,list=[]);list.push(i/3);
+        }
+        const result=[];
+        for(const [k,list] of buckets){
+          const meshGeom=new R.BufferGeometry();
+          for(const [attr,a] of Object.entries(attrib)){
+            const w=a.itemSize,buffer=new a.array.constructor(list.length*3*w),values=a.array;
+            let out=0;for(const first of list){const at=first*w;for(let j=0;j<3*w;j++)buffer[out++]=values[at+j];}
+            meshGeom.setAttribute(attr,new R.BufferAttribute(buffer,w,a.normalized));
+          }
+          meshGeom.computeBoundingSphere();const child=new R.Mesh(meshGeom,source.material);child.name='Volcano_'+name+'_'+k;child.position.copy(source.position);child.quaternion.copy(source.quaternion);child.scale.copy(source.scale);child.matrixAutoUpdate=source.matrixAutoUpdate;
+          result.push(child);
+        }
+        root.remove(source);source.geometry.dispose();root.add(...result);
+      }
+      root.userData.vxSectorized=true;
+    }
+    sectorize(typeof earth==='undefined'?null:earth,'Terrain');
+    sectorize(typeof woods==='undefined'?null:woods,'Forest');
+    // Adaptive raster budget helps phones with 2×–3× pixel density without
+    // changing their view, physical world, camera or controls.
+    const capPixels=()=>{const low=typeof navigator.deviceMemory==='number' && navigator.deviceMemory<4;const coarse=matchMedia('(pointer:coarse)').matches;const lim=coarse||low?1.1:1.4;const ratio=Math.min(renderer.getPixelRatio(),lim);if(ratio!==renderer.getPixelRatio())renderer.setPixelRatio(ratio);};
+    capPixels();window.addEventListener('resize',capPixels,{passive:true});
     const worldVertex = 'varying vec3 vxPoint;';
     const recolor = (mesh, tag, fragment, ticking = false) => {
       if (!mesh) return;
@@ -20,7 +58,7 @@
           .replace('#include <common>', '#include <common>\n' + worldVertex + '\nuniform float vxTime;')
           .replace('#include <color_fragment>', '#include <color_fragment>\n' + fragment);
       };
-      mat.customProgramCacheKey = () => 'volcano-facet-v2-' + tag;
+      mat.customProgramCacheKey = () => 'volcano-facet-v3-' + tag;
       mesh.material = mat;
       if (ticking) mesh.onBeforeRender = tick;
     };
@@ -49,10 +87,10 @@
         float s = max(dot(fN, normalize(iceKey+toEye)),0.); s*=s; s*=s; s*=s; s*=s;
         float seam = .5 + .5*sin(vxPoint.y*5.6 + vxPoint.z*.68 + vxPoint.x*.27);
         float tint = (1.-smoothstep(5.,16.,length(vxPoint.xz))) * smoothstep(13.,24.,vxPoint.y);
-        float glacialBand=.5+.5*sin(vxPoint.y*11.0+vxPoint.x*.61+vxPoint.z*.34);
-        float frost=pow(max(fN.y,0.),2.)*smoothstep(.7,.97,glacialBand);
+        float glacialBand=.5+.5*sin(vxPoint.y*9.0+vxPoint.x*.59+vxPoint.z*.32);
+        float ny=max(fN.y,0.);float frost=ny*ny*smoothstep(.72,.98,glacialBand);
         diffuseColor.rgb *= mix(.89,.81+.20*faceLight+.025*seam,clearIce);
-        diffuseColor.rgb += clearIce * (vec3(.019,.040,.068)*rim + vec3(.10,.15,.17)*s + vec3(.014,.025,.030)*frost);
+        diffuseColor.rgb += clearIce * (vec3(.016,.041,.071)*rim + vec3(.094,.146,.172)*s + vec3(.017,.029,.035)*frost);
         diffuseColor.rgb = mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.08,.86,.67)+vec3(.10,.026,0.),tint*.48);
       `);
       if (!renderer.capabilities.isWebGL2) glacier.material.extensions = { derivatives:true };
@@ -67,7 +105,7 @@
           float t=vxTime*.34; float r=length(p);
           vec2 q=p+.32*vec2(sin(p.y*1.9+t),cos(p.x*1.45-t*.81));
           float flow=.54*sin(q.x*3.+q.y*.7+t)+.31*sin(q.y*2.8-q.x+t*.72)+.15*sin((q.x+q.y)*4.1-t);
-          float seam=1.-smoothstep(.035,.19,abs(flow));
+          float seam=1.-smoothstep(.045,.19,abs(flow));
           float shell=smoothstep(.01,.76,abs(flow));
           vec3 c=mix(vec3(.97,.145,.012),vec3(.39,.038,.012),shell);
           c=mix(c,vec3(1.,.57,.065),seam*.88);
@@ -148,6 +186,49 @@
         glacier.onBeforeRender=function(...args){oldIce.apply(this,args);syncVeins();};
       }
     }
+    // Mutable glacier sectors share (not copy) the exact authoritative
+    // position/color arrays. drawTile/redraw still update the original geometry
+    // attributes and ranges, so solo damage, online deltas and resets all use
+    // the original logic. Only the visible index sectors are submitted.
+    function cullGlacier(){
+      if(!renderer.capabilities.isWebGL2&&!renderer.extensions.has('OES_element_index_uint'))return;
+      const src=glacier.geometry,partition=new Map();
+      const n=12,unit=Math.PI*2/n;
+      for(const o of tiles){
+        if(!Number.isInteger(o.start)||!Number.isInteger(o.end)||o.start<0||o.end<o.start||o.end>src.attributes.position.array.length||o.start%3||o.end%3)return;
+        const id=Math.floor(((o.a% (Math.PI*2))+(Math.PI*2))%(Math.PI*2)/unit)+(o.j<rows*.55?0:n);
+        let sector=partition.get(id);if(!sector)partition.set(id,sector={tiles:[],count:0,box:new R.Box3()});
+        sector.tiles.push(o);sector.count+=(o.end-o.start)/3;
+        // Conservative full-depth bounds remain valid when any online snapshot
+        // restores ice; using current damaged positions alone would be wrong.
+        const p=o.center,extent=2.75;
+        sector.box.expandByPoint(new R.Vector3(p.x-extent,p.y-3.5,p.z-extent));
+        sector.box.expandByPoint(new R.Vector3(p.x+extent,p.y+3.5,p.z+extent));
+      }
+      if(!partition.size)return;
+      const root=new R.Group();root.name='Volcano_IceSectors';
+      for(const [id,s] of partition){const ix=new Uint32Array(s.count);let k=0;for(const o of s.tiles)for(let i=o.start/3;i<o.end/3;i++)ix[k++]=i;
+        const geo=new R.BufferGeometry();for(const [attr,a] of Object.entries(src.attributes))geo.setAttribute(attr,a);
+        geo.setIndex(new R.BufferAttribute(ix,1));geo.boundingBox=s.box;geo.boundingSphere=s.box.getBoundingSphere(new R.Sphere());
+        const mesh=new R.Mesh(geo,glacier.material);mesh.name='Volcano_IceSector_'+id;
+        mesh.onBeforeRender=(...args)=>glacier.onBeforeRender.apply(glacier,args);
+        mesh.raycast=()=>{};root.add(mesh);
+      }
+      root.position.copy(glacier.position);root.quaternion.copy(glacier.quaternion);root.scale.copy(glacier.scale);
+      glacier.parent.add(root);glacier.visible=false;
+      // When essentially the whole glacier is visible (camp overview), draw
+      // the old single batch instead of submitting 24 indexed calls. In side
+      // and close views use only the sectors intersecting the camera frustum.
+      const frustum=new R.Frustum(), clip=new R.Matrix4(),before=scene.onBeforeRender;
+      scene.onBeforeRender=function(r,s,c,...args){
+        before.call(this,r,s,c,...args);
+        clip.multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse);frustum.setFromProjectionMatrix(clip);
+        let count=0;for(const m of root.children)if(frustum.intersectsObject(m))count++;
+        const whole=count>=root.children.length-1;
+        glacier.visible=whole;root.visible=!whole;
+      };
+    }
+    cullGlacier();
     // Existing particle budget and trajectories are unchanged. Round the old
     // snow dots, soften their edges, and make existing fracture shards catch
     // the light on their individual facets. No extra particle systems.

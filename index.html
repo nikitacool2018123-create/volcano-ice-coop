@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><link rel="stylesheet" href="./coop.css?v=2"><title>Разбуди вулкан — Ледяной фронтир</title>
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><link rel="stylesheet" href="./coop.css?v=3"><link rel="stylesheet" href="./arena.css?v=3"><title>Разбуди вулкан — Ледяной фронтир</title>
 <style>
 *{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
 body{margin:0;overflow:hidden;color:white;background:#539ad8;font:700 16px "Segoe UI",Arial,sans-serif;touch-action:none}
@@ -307,7 +307,8 @@ function fresh(){return {money:0,load:0,value:0,gear:0,pack:0,dyn:0,launcher:fal
 // An online expedition has a session-only identity. Never load its world from solo storage.
 const coopBoot=(()=>{try{const s=JSON.parse(sessionStorage.getItem('volcano.coop.session.v1')||'null'),room=new URL(location.href).searchParams.get('room');if(!s?.token||!room||String(s.code).toUpperCase()!==room.toUpperCase())return 0;const target=JSON.parse(sessionStorage.getItem('volcano.coop.stage')||'null');return Math.max(1,Math.min(3,Number(target?.code===s.code?target.level:s.level)||1))}catch{return 0}})()
 let coopSuppressSolo=!!coopBoot
-const coopInputLocked=()=>!!(window.VolcanoCoop?.menuOpen||(window.VolcanoCoop?.isOnline&&!window.VolcanoCoop?.ready)||coopBoot&&!window.VolcanoCoop?.isOnline)
+const arenaNear=()=>!!window.VolcanoArena?.nearPortal(x,z)
+const coopInputLocked=()=>!!(window.VolcanoArena?.blocksMine||window.VolcanoCoop?.menuOpen||(window.VolcanoCoop?.isOnline&&!window.VolcanoCoop?.ready)||coopBoot&&!window.VolcanoCoop?.isOnline)
 let data=fresh()
 try{const solo=JSON.parse(localStorage.getItem(storage))||{};if(!coopBoot)Object.assign(data,solo);else for(const key of ['sound','musicVolume','fxVolume','track','inset'])if(key in solo)data[key]=solo[key]}catch{}
 if(coopBoot)data.cycle=coopBoot
@@ -1007,7 +1008,7 @@ openMenu('win','Вулкан проснулся!')
 $('body').innerHTML='<p>Все '+fmt(tiles.length)+' участков свободны ото льда! Время экспедиции — '+Math.ceil(data.time/60)+' мин. Продано '+fmt(data.sold)+' ед. льда.</p><p>Можно остаться у кратера или начать новую экспедицию. Деньги и снаряжение сохранятся. '+(stage<3?'Впереди — '+levels[stage]+'!':'Все три вулкана пройдены! Дальше доступен повтор последнего этапа с усиленным льдом.')+'</p><div class="row"><button id="stay">Остаться</button><button id="againFilm">Повторить извержение</button><button class="gold" id="again">Новая экспедиция</button></div>'
 $('againFilm').onclick=resetForReplay;$('stay').onclick=()=>close();$('again').onclick=()=>{data.cycle++;data.crew.forEach((s,i)=>Object.assign(s,{job:'start',x:-3+i,z:40,route:[[0,32.3]],timer:0,id:-1,load:0}));data.bonus=0;data.won=false;data.damage=[];save();location.reload()}
 }
-function interact(){if(near===0)trade();if(near===1)store()}
+function interact(){if(arenaNear()){window.VolcanoArena.enter();return}if(near===0)trade();if(near===1)store()}
 function findIce(){
 let best=Infinity,q
 for(let o of tiles)if(o.l<layers){let d=o.center.distanceToSquared(cam.position);if(d<best){q=o;best=d}}
@@ -1027,7 +1028,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()})
 function attempt(){
  if(coopInputLocked())return;
  if(movie||menu||portrait())return
- if(near>=0){cancelAttack();interact();return}
+ if(arenaNear()||near>=0){cancelAttack();interact();return}
  face();trace();if(mode)trajectory()
  fire=true;trigger()
 }
@@ -1103,6 +1104,7 @@ window.onkeydown=e=>{
  if(e.repeat)return
  if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowRight','ArrowDown','ArrowLeft','Space','KeyF','Digit1','Digit2','Digit3'].includes(c))lock()
  if(c==='KeyM')settings();if(c==='KeyH')help();if(c==='KeyC')album()
+ if(c==='KeyP'){window.VolcanoArena?.enter();return}
  if(c==='KeyE')interact()
  if(c==='KeyB')travel()
  if(c==='KeyR')travel(true)
@@ -1260,10 +1262,11 @@ let p=b.end;explosions.push({obj:light(scene,p.x,p.y+.65,p.z,3,0xff8a1d),t:0});t
 function ui(){
 let msg='',info='',mobile=coarse(),full=data.load>=capacity()
 if(coarse()){
-let icon=near>=0?'●':mode===1?'➤':mode===2?'◎':'⚒'
+let icon=arenaNear()?'❄':near>=0?'●':mode===1?'➤':mode===2?'◎':'⚒'
 if($('strike').textContent!==icon)$('strike').textContent=icon
 let homeIcon=returnSpot&&z>36?'↩':'⌂';if($('base').textContent!==homeIcon)$('base').textContent=homeIcon}
-if(near>=0)msg=(mobile?'Нажми ●':'<kbd>E</kbd>')+(near?'  Магазин':'  Фёдор • Продать лёд')
+if(arenaNear())msg=(mobile?'Нажми ❄':'<kbd>E</kbd>')+'  Зимняя арена • портал'
+else if(near>=0)msg=(mobile?'Нажми ●':'<kbd>E</kbd>')+(near?'  Магазин':'  Фёдор • Продать лёд')
 else if(data.won)msg='Вулкан проснулся! '+(mobile?'◎ Итоги':'<kbd>F</kbd> Итоги')
 else if(full)msg=z>36&&abs(x)<15?'Иди к бирюзовой вывеске «Скупка льда»':(mobile?'Нажми ⌂':'<kbd>B</kbd> В лагерь')+' • Продай лёд за <em>'+fmt(data.value)+'</em>'
 else if(mode)msg=(mode===1?'Динамит':'Гранатомёт')+(mobile?(mode===1?' • ➤ Бросить':' • ◎ Выстрел'):' • ЛКМ — '+(mode===1?'бросить':'выстрелить')+' • 1 — убрать')
@@ -1297,6 +1300,7 @@ let last=performance.now(),nextSave=0,frameStep=0,finalPlayed=data.won,lobbyFram
 function loop(now){
  requestAnimationFrame(loop)
  let dt=clamp((now-last)/1000,0,.075);last=now
+ window.VolcanoArena?.mineFrame(now);if(window.VolcanoArena?.blocksMine)return
  if(paused||portrait()||document.hidden)return
  if(window.VolcanoCoop?.menuOpen){if(now-lobbyFrame<118)return;lobbyFrame=now;dt=0}
 
@@ -1326,7 +1330,9 @@ function loop(now){
 build();refresh();requestAnimationFrame(loop)
 </script>
 
-<script src="./coop.js?v=2"></script>
-<script src="./game-coop.js?v=2"></script>
-<script src="./visuals.js?v=2"></script>
+<script src="./coop.js?v=3"></script>
+<script src="./game-coop.js?v=3"></script>
+<script src="./visuals.js?v=3"></script>
+<script src="./arena-scene.js?v=3"></script>
+<script src="./arena-client.js?v=3"></script>
 </html>

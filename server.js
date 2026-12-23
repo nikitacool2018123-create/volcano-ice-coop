@@ -6,6 +6,7 @@ const path = require('node:path');
 const gzip = require('node:util').promisify(require('node:zlib').gzip);
 const crypto = require('node:crypto');
 const {WebSocketServer,WebSocket} = require('ws');
+const {createArena,initPlayer,isArena}=require('./arena-server');
 const ROOT = __dirname;
 const MIME={'.html':'text/html; charset=utf-8','.webmanifest':'application/manifest+json','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.ico':'image/x-icon','.svg':'image/svg+xml','.ogg':'audio/ogg','.mp3':'audio/mpeg','.woff2':'font/woff2','.jpg':'image/jpeg'};
 const PACKS=[[14,0],[32,32],[70,155],[150,650],[320,2100],[650,5400],[1250,12500],[2500,25000],[4000,120000],[6500,360000],[10000,900000],[16000,1750000]];
@@ -36,14 +37,20 @@ function newInventory(){return {money:0,load:0,value:0,gear:0,pack:0,dyn:0,launc
 function cleanName(v){return (typeof v==='string'?v:'').normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>&"']/g,'').trim().slice(0,22)||'Геолог';}
 const spawnPose=id=>({x:id==='p1'?-.95:.95,y:1.95,z:31.35,yaw:id==='p1'?-.12:.12,pitch:-.30,mode:0});
 function makePlayer(id,name,socket){return {id,name:cleanName(name),socket,color:COLORS[id==='p1'?0:1],token:crypto.randomBytes(24).toString('base64url'),inv:newInventory(),pose:spawnPose(id),seen:new Set(),seqByPage:new Map(),nextHit:0,nextBlast:0,lastPose:0,lastCursor:0,absentAt:0};}
-function safeSend(ws,obj){if(ws&&ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify(obj));}
+function safeSend(ws,obj){
+ if(!ws||ws.readyState!==WebSocket.OPEN)return;
+ // Avoid silently dropping an authoritative delta. An abnormally slow socket
+ // reconnects and receives the full state rather than growing a send backlog.
+ if(ws.bufferedAmount>=1024*1024){ws.terminate?.();return;}
+ try{ws.send(JSON.stringify(obj));}catch{ws.terminate?.();}
+}
 function err(ws,code,message,id){safeSend(ws,{type:'error',code,message,...(typeof id==='string'?{id}:{})});}
-const players=r=>[...r.members.values()].map(p=>({id:p.id,name:p.name,color:p.color,connected:!!p.socket,...(p.lastPose?{pose:{...p.pose}}:{})}));
+const players=r=>[...r.members.values()].map(p=>({id:p.id,name:p.name,color:p.color,connected:!!p.socket,zone:(initPlayer(p),p.zone),...(p.lastPose&&!isArena(p)?{pose:{...p.pose}}:{})}));
 function snapshot(r,full=false){const state={level:r.level,started:r.started,won:r.won,goal:GOAL[r.level],cleared:r.cleared,milestone:r.milestone,rev:r.rev,found:[...r.found],inventories:Object.fromEntries([...r.members].map(([id,p])=>[id,p.inv]))};if(full)state.damage=Object.fromEntries(r.damage);return state;}
 function broadcast(r,msg,except=null){for(const p of r.members.values())if(p!==except)safeSend(p.socket,msg);}
 function presence(r){broadcast(r,{type:'presence',hostId:r.hostId,players:players(r)});}
-function welcome(r,p){safeSend(p.socket,{type:'welcome',code:r.code,token:p.token,selfId:p.id,hostId:r.hostId,players:players(r),state:snapshot(r,true)});for(const other of r.members.values())if(other!==p&&other.socket)safeSend(p.socket,{type:'pose',id:other.id,...other.pose});}
-function update(r,event,tiles=[],full=false){r.rev++;broadcast(r,{type:'update',state:snapshot(r,full),tiles,event});}
+function welcome(r,p){safeSend(p.socket,{type:'welcome',code:r.code,token:p.token,selfId:p.id,hostId:r.hostId,players:players(r),state:snapshot(r,true)});for(const other of r.members.values())if(other!==p&&other.socket&&!isArena(other)&&!isArena(p))safeSend(p.socket,{type:'pose',id:other.id,...other.pose});arena.connected(r,p);}
+function update(r,event,tiles=[],full=false){r.rev++;broadcast(r,{type:'update',state:snapshot(r,full),tiles,event});if(event.kind!=='arena_spin'&&[...r.members.values()].some(isArena))arena.states(r,true);}
 function spend(inv,price,change){if(!Number.isFinite(price)||price<0)return 'Недоступный товар';if(inv.money<price)return 'Не хватает монет';inv.money-=price;change();return null;}
 function buy(v,item,idx,level){
  if(item==='gear'&&idx===v.gear+1&&idx<=7+3*level)return spend(v,COST[idx],()=>v.gear=idx);
@@ -60,9 +67,11 @@ function ordinal(id){const m=/^([A-Za-z0-9-]{8,70}):([a-z0-9]{1,9})$/.exec(id);r
 function seen(p,id){const k=ordinal(id);return k?(p.seqByPage.has(k[0])&&k[1]<=p.seqByPage.get(k[0])):p.seen.has(id);}
 function roomIdLimit(p,id){const k=ordinal(id);return k?(!p.seqByPage.has(k[0])&&p.seqByPage.size>=128):p.seen.size>=4096;}
 function remember(p,id){const k=ordinal(id);if(k)p.seqByPage.set(k[0],k[1]);else p.seen.add(id);}
+const arena=createArena({send:safeSend,presence,update,seen,remember,roomIdLimit});
 function applyAction(r,p,m){
  const ws=p.socket, id=m.id;const fail=(c,s)=>err(ws,c,s,id);
  if(typeof id!=='string'||!id.length||id.length>96)return fail('BAD_ID','Некорректный номер действия');
+ if(isArena(p))return fail('IN_ARENA','Вернитесь с арены, чтобы работать на вулкане');
  if(seen(p,id)){safeSend(ws,{type:'ack',id,duplicate:true});return;}
  if(!r.started)return fail('NOT_PLAYING','Экспедиция ещё не началась');
  if(m.level!==r.level)return fail('STALE_LEVEL','Этап уже изменился');
@@ -113,6 +122,7 @@ function applyAction(r,p,m){
  // check guards the transition if the tally and the actual tile state ever drift.
  if(r.cleared===GOAL[r.level]&&r.damage.size===map.length&&map.every(t=>r.damage.get(t.id)?.[0]===layers)){
    const old=r.level;event.oldLevel=old;event.completedGoal=GOAL[old];
+   arena.endStage(r);
    if(old<3){
      for(const member of r.members.values()){member.pose=spawnPose(member.id);member.lastPose=0;member.nextHit=member.nextBlast=0;}
      r.level++;r.cleared=0;r.milestone=0;r.damage.clear();r.lastStrike.clear();event.levelChanged=true;return update(r,event,[],true);
@@ -149,9 +159,9 @@ function makeService(options={}){
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{Allow:'GET, HEAD'});res.end();return;}
   let pathname;try{pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);}catch{res.writeHead(400);res.end();return;}
-  if(pathname==='/health'||pathname==='/healthz'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(req.method==='HEAD'?'':JSON.stringify({ok:true,service:'volcano-coop',version:'2.0.0',progression:'full',stageGoals:GOAL.slice(1)}));return;}
+  if(pathname==='/health'||pathname==='/healthz'){res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(req.method==='HEAD'?'':JSON.stringify({ok:true,service:'volcano-coop',version:'3.0.0',progression:'full',arena:true,stageGoals:GOAL.slice(1)}));return;}
   if(pathname==='/')pathname='/index.html';
-  const exact=['/index.html','/coop.js','/game-coop.js','/coop.css','/visuals.js','/visuals.css','/favicon.ico','/manifest.webmanifest'];
+  const exact=['/index.html','/coop.js','/game-coop.js','/arena.js','/arena.css','/arena-client.js','/arena-visuals.js','/arena-visuals.css','/arena-scene.js','/coop.css','/visuals.js','/visuals.css','/favicon.ico','/manifest.webmanifest'];
   if(pathname.includes('..')||!((exact.includes(pathname))||/^\/(?:coop|volcano-coop|volcano-client|game-client|lobby|net|online)[\w.-]*\.(?:js|css)$/.test(pathname)||/^\/(assets|public)\/(?:[a-zA-Z0-9_-]+\/)*[\w.-]+\.(?:js|css|png|jpe?g|webp|ico|svg|ogg|mp3|woff2|json)$/.test(pathname))){res.writeHead(404);res.end();return;}
   staticFile(req,res,path.join(ROOT,pathname.slice(1))).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();});
  });
@@ -166,7 +176,7 @@ function makeService(options={}){
  function detach(ws,explicit=false){
    const link=links.get(ws);if(!link)return;links.delete(ws);const {r,p}=link;if(p.socket!==ws)return;p.socket=null;p.absentAt=Date.now();
    if(explicit&&p.id==='p1')return closeRoom(r,'Организатор закрыл комнату');
-   if(explicit)r.members.delete(p.id);presence(r);
+   if(explicit)r.members.delete(p.id);arena.disconnected(r,p,explicit);presence(r);
  }
  const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
  function code(){let n;do{const b=crypto.randomBytes(6);n=[...b].map(x=>alphabet[x%32]).join('');}while(rooms.has(n));return n;}
@@ -195,19 +205,20 @@ function makeService(options={}){
      if(m.type==='start'){if(p.id!==r.hostId)return err(ws,'HOST_ONLY','Начать может только создатель комнаты');if(!r.started){r.started=true;update(r,{kind:'start',by:p.id},[],true);}return;}
      if(m.type==='sync'){welcome(r,p);return;}
      if(m.type==='action'){applyAction(r,p,m);return;}
+     if(arena.handle(r,p,m))return;
      if(m.type==='pose'){
-       if(!r.started||now-p.lastPose<35||(m.level!==undefined&&m.level!==r.level))return;
+       if(isArena(p)||!r.started||now-p.lastPose<35||(m.level!==undefined&&m.level!==r.level))return;
        const {x,y,z,yaw,pitch,mode}=m;if(!finite(x,-85,85)||!finite(z,-85,85)||!finite(y,-12,75)||!finite(yaw,-1e6,1e6)||!finite(pitch,-2,2)||!validInt(mode??0,0,2))return;
-       p.lastPose=now;p.pose={x,y,z,yaw,pitch,mode:mode||0};broadcast(r,{type:'pose',id:p.id,...p.pose},p);return;
+       p.lastPose=now;p.pose={x,y,z,yaw,pitch,mode:mode||0};for(const other of r.members.values())if(other!==p&&!isArena(other))safeSend(other.socket,{type:'pose',id:p.id,...p.pose});return;
      }
      if(m.type==='cursor'){
-       if(!r.started||now-p.lastCursor<65||!finite(m.x,0,1)||!finite(m.y,0,1))return;p.lastCursor=now;broadcast(r,{type:'cursor',id:p.id,x:m.x,y:m.y},p);return;
+       if(isArena(p)||!r.started||now-p.lastCursor<65||!finite(m.x,0,1)||!finite(m.y,0,1))return;p.lastCursor=now;for(const other of r.members.values())if(other!==p&&!isArena(other))safeSend(other.socket,{type:'cursor',id:p.id,x:m.x,y:m.y});return;
      }
      if(m.type==='ping'){safeSend(ws,{type:'pong'});return;}
      err(ws,'BAD_MESSAGE','Неизвестное сообщение');
    });
  });
- const gc=setInterval(()=>{const t=Date.now();for(const r of rooms.values()){const h=r.members.get('p1');if(!h.socket&&t-h.absentAt>RECOVER_MS){closeRoom(r,'Организатор не вернулся. Создайте новую комнату');continue;}const g=r.members.get('p2');if(g&&!g.socket&&t-g.absentAt>RECOVER_MS){r.members.delete('p2');presence(r);}}for(const ws of wss.clients){if(!links.has(ws)&&t-ws.opened>150000){ws.terminate();continue;}if(ws.alive===false){ws.terminate();continue;}ws.alive=false;ws.ping();}},30000);gc.unref();
+ const gc=setInterval(()=>{const t=Date.now();for(const r of rooms.values()){const h=r.members.get('p1');if(!h.socket&&t-h.absentAt>RECOVER_MS){closeRoom(r,'Организатор не вернулся. Создайте новую комнату');continue;}const g=r.members.get('p2');if(g&&!g.socket&&t-g.absentAt>RECOVER_MS){r.members.delete('p2');arena.disconnected(r,g,true);presence(r);}}for(const ws of wss.clients){if(!links.has(ws)&&t-ws.opened>150000){ws.terminate();continue;}if(ws.alive===false){ws.terminate();continue;}ws.alive=false;ws.ping();}},30000);gc.unref();
  server.on('close',()=>{clearInterval(gc);for(const ws of wss.clients)ws.terminate();wss.close();});
  return {server,wss};
 }

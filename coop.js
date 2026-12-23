@@ -63,7 +63,7 @@
   }
   paintExit();
  }
- function setOpen(v,tabName){if(v&&transition)return;if(tabName)pane=tabName;const ch=opened!==!!v;opened=!!v;
+ function setOpen(v,tabName){if(v&&(transition||window.VolcanoArena?.active))return;if(tabName)pane=tabName;const ch=opened!==!!v;opened=!!v;
   if(opened&&document.pointerLockElement){try{document.exitPointerLock()}catch{}}
   if(opened)hideCursor();else exitChoice=null;
   paint();if(ch)dispatch('menu',{open:opened});if(opened&&ui){if(activeOrPending()||pane!=='join'||window.matchMedia('(pointer:coarse)').matches)by('dialog').focus({preventScroll:true});else by('nick').focus({preventScroll:true});}
@@ -116,6 +116,7 @@
    if(world.started&&!playingBefore){playingBefore=true;setOpen(false,'room');say('Экспедиция началась');}
    emitWorld(m,full);if(!world.started||!!world.won!==!!old.won||world.level!==old.level)paint();else if(opened)paintProgress();return;
   }
+  if(m.type==='arena_state'||m.type==='arena_event'||m.type==='arena_error'){dispatch('arena',m);return;}
   dispatch('message',m);
  }
  function connect(packet,resuming=false){if(!window.WebSocket||!['http:','https:'].includes(location.protocol)){say('Кооператив доступен по ссылке сервера. Для локального файла выбери «Играть одному».',true);paint();return;}
@@ -209,6 +210,7 @@
   by('create').onclick=create;by('join').onclick=join;by('begin').onclick=start;by('copy').onclick=copy;by('retry').onclick=reconnect;by('back-game').onclick=()=>setOpen(false,'room');
   by('leave').onclick=confirmLeave;by('invite').onclick=e=>e.currentTarget.select();
   window.addEventListener('keydown',e=>{
+   if(window.VolcanoArena?.blocksMine)return;
    if(!transition&&!opened&&e.code==='KeyO'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();e.stopImmediatePropagation();setOpen(true,joined?'room':'join');return;}
    if(!opened)return;
    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(exitChoice){cancelExit();return;}if(joined){if(world?.started)setOpen(false,'room');}else if(pane==='join')by('close').click();else solo();return;}

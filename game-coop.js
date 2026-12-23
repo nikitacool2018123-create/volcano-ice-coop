@@ -99,13 +99,13 @@
     p.label.material.map.dispose();p.label.material.dispose();peers.delete(id);
   }
   function poseLocal(force=false) {
-    if(!net.ready||switching||!joined)return;
+    if(!net.ready||switching||!joined||window.VolcanoArena?.blocksMine)return;
     const now=performance.now()/1000, pkt={x,y,z,yaw,pitch,mode,level:stage};
     if(!force && (now-lastPoseSent<.10 || (lastPose && now-lastPoseSent<1.4 && lastPose.mode===mode && Math.abs(x-lastPose.x)+Math.abs(z-lastPose.z)+Math.abs(y-lastPose.y)<.018 && Math.abs(yaw-lastPose.yaw)+Math.abs(pitch-lastPose.pitch)<.015)))return;
     net.sendPose(pkt,force); lastPose=pkt;lastPoseSent=now;
   }
   function onPeer(raw) {
-    if(!joined||switching||!raw||raw.id===net.selfId||!raw.id||![raw.x,raw.y,raw.z,raw.yaw].every(Number.isFinite))return;
+    if(!joined||switching||window.VolcanoArena?.blocksMine||!raw||raw.id===net.selfId||!raw.id||![raw.x,raw.y,raw.z,raw.yaw].every(Number.isFinite))return;
     const p=peers.get(raw.id)||makePeer(raw.id);
     updatePeerTool(p,raw.id,raw.mode||0);p.goal.set(raw.x,raw.y-(p.gear>=9&&!p.mode?2.87:1.95),raw.z);p.angle=raw.yaw;p.pitch=raw.pitch||0;
     if(!p.seen||p.root.position.distanceToSquared(p.goal)>120){p.root.position.copy(p.goal);p.root.rotation.y=p.angle;}
@@ -130,10 +130,10 @@
   function syncMembers() {
     const list=net.players||[];
     const members=Array.isArray(list)?list:Object.values(list);
-    for(const [id,p] of peers){const m=members.find(v=>v.id===id);if(!m||m.connected===false)dropPeer(id);else if(p.name!==m.name&&typeof m.name==='string'){
+    for(const [id,p] of peers){const m=members.find(v=>v.id===id);if(!m||m.connected===false||m.zone==='arena')dropPeer(id);else if(p.name!==m.name&&typeof m.name==='string'){
       const old=p.label.material.map;p.label.material.map=labelTexture(m.name);old.dispose();p.name=m.name;
     }}
-    for(const m of members){if(m.id!==net.selfId&&m.connected!==false&&m.pose&&!peers.get(m.id)?.seen)onPeer({...m.pose,id:m.id});}
+    for(const m of members){if(m.id!==net.selfId&&m.connected!==false&&m.zone!=='arena'&&m.pose&&!peers.get(m.id)?.seen)onPeer({...m.pose,id:m.id});}
   }
   function tick(dt) {
     if(!joined||switching)return;
@@ -272,7 +272,7 @@
     if(first){if(Array.isArray(s.found))data.found=[];else restoreFinds();}
     if(s.level!==stage || dirtySolo){
       switching=true;cancelAttack();rememberStage(s.level);
-      if(!first&&s.level===stage+1&&e?.levelChanged&&e.completedGoal===tiles.length*layers){
+      if(!window.VolcanoArena?.active&&!first&&s.level===stage+1&&e?.levelChanged&&e.completedGoal===tiles.length*layers){
         if(Array.isArray(s.found)){data.found=s.found.slice();rememberFinds();}
         ding();clearedStageCinema(s,e);return;
       }
@@ -289,7 +289,7 @@
       if(mode===1&&data.dyn<=0||mode===2&&(!data.launcher||data.rounds<=0))mode=0;
     }
     if(s.damage!=null&&(detail.full||first||e?.levelChanged||raw.type==='welcome'||e?.kind==='start'))applyFull(s.damage);
-    for(const t of raw.tiles||[]){if(Array.isArray(t))setTile(t[0],t[1],t[2],true,e?.kind==='blast'&&!s.won);}
+    for(const t of raw.tiles||[]){if(Array.isArray(t))setTile(t[0],t[1],t[2],!window.VolcanoArena?.active,e?.kind==='blast'&&!s.won&&!window.VolcanoArena?.active);}
     if(Array.isArray(s.found)){data.found=s.found.filter(i=>Number.isInteger(i)&&i>=0&&i<36);rememberFinds();}
     cleared=Math.max(0,s.cleared||0);data.won=!!s.won;
     if(firstSpawn&&s.started){
@@ -306,7 +306,7 @@
       if(first)finalPlayed=false;
       for(const f of flights){f.g.removeFromParent();f.spark.material.dispose();}flights.length=0;
     }
-    if(e&&!data.won)accepted(e,raw.tiles);
+    if(e&&!data.won&&e.kind!=='arena_spin'&&!window.VolcanoArena?.active)accepted(e,raw.tiles);
     refresh();hud();syncMembers();
   }
   function trigger() {
