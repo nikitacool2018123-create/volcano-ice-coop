@@ -68,3 +68,33 @@
 @media(max-width:355px){#vc-root .vc-inner{padding-left:13px;padding-right:13px}#vc-root .vc-button{font-size:12px;padding:7px}#vc-root #vc-headline{font-size:24px}}
 @media(pointer:coarse){#vc-root #vc-badge kbd{display:none}}
 @media(prefers-reduced-motion:reduce){#vc-root *{transition:none!important}}
+
+/* Full-length expedition briefing and shared stage ledger. */
+#vc-root #vc-campaign{background:#112a36;border:1px solid #3f6270;border-left:3px solid #81ccd0;padding:7px 10px;margin:8px 0 9px}
+#vc-root .vc-campaign-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#vc-root #vc-campaign-status{color:#dbeeea;font:700 12px/1.2 system-ui,sans-serif}
+#vc-root #vc-campaign-percent{font:700 11px/1.2 ui-monospace,Consolas,monospace;color:#ffbc88}
+#vc-root #vc-campaign-progress{display:block;width:100%;height:5px;margin:5px 0;appearance:none;border:0;border-radius:0;accent-color:#84d9de;background:#335363}
+#vc-root #vc-campaign-progress::-webkit-progress-bar{background:#335363}
+#vc-root #vc-campaign-progress::-webkit-progress-value{background:#84d9de}
+#vc-root #vc-campaign-progress::-moz-progress-bar{background:#84d9de}
+#vc-root #vc-campaign-count{display:block;color:#aac8d0;font:600 10px/1.2 ui-monospace,Consolas,monospace}
+#vc-root #vc-brief{border-top:1px solid #395665;margin-top:10px;padding:5px 0 0;color:#d0e3e3;font-size:12px}
+#vc-root #vc-brief summary{color:#b9e2e9;font-weight:650;cursor:pointer;min-height:32px;line-height:32px;padding:0 3px;user-select:none;touch-action:manipulation}
+#vc-root #vc-brief summary:focus-visible{outline:2px solid #fff1c3;outline-offset:2px}
+#vc-root #vc-brief ol{margin:0 0 7px;padding-left:17px}
+#vc-root #vc-brief li{margin:0 0 7px}
+#vc-root #vc-brief small{display:block;color:#a9c2c9;font:11px/1.4 system-ui,sans-serif}
+#vc-root #vc-exit-confirm{border:1px solid #bd8d69;background:#302a2b;padding:12px}
+#vc-root #vc-exit-title{display:block;font-weight:750;font-size:17px;line-height:1.2;color:#ffe4cc;letter-spacing:-.015em}
+#vc-root #vc-exit-copy{margin:8px 0 15px;color:#eed9cb;font-size:13px;line-height:1.5}
+#vc-root .vc-confirming #vc-room-panel,#vc-root .vc-confirming #vc-join-panel,#vc-root .vc-confirming #vc-landing,#vc-root .vc-confirming #vc-brief{display:none!important}
+@media(max-height:640px){#vc-root #vc-campaign{padding:5px 8px;margin:4px 0 6px}}
+@media(max-height:460px){#vc-root #vc-campaign{padding:4px 7px}#vc-root #vc-campaign-progress{margin:4px 0;height:4px}#vc-root #vc-brief{padding-top:0;margin-top:4px}#vc-root #vc-brief summary{min-height:27px;line-height:27px}}
+
+/* Keep the radio below the native top-right money/music/help row. Never
+   cover the native settings dialog or cinematic controls. */
+#vc-root #vc-badge{top:calc(max(12px,env(safe-area-inset-top)) + 82px);right:max(2%,12px,env(safe-area-inset-right))}
+@media(max-height:460px){#vc-root #vc-badge{top:calc(max(12px,env(safe-area-inset-top)) + 73px)}}
+@media(max-width:760px),(pointer:coarse){#vc-root #vc-badge{top:calc(max(7px,env(safe-area-inset-top)) + 58px)}}
+body:has(#menu:not([hidden])) #vc-root #vc-badge,body:has(#film:not([hidden])) #vc-root #vc-badge{visibility:hidden;pointer-events:none}

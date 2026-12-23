@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><link rel="stylesheet" href="./coop.css"><title>Разбуди вулкан — Ледяной фронтир</title>
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><link rel="stylesheet" href="./coop.css?v=2"><title>Разбуди вулкан — Ледяной фронтир</title>
 <style>
 *{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
 body{margin:0;overflow:hidden;color:white;background:#539ad8;font:700 16px "Segoe UI",Arial,sans-serif;touch-action:none}
@@ -303,7 +303,7 @@ let x=j*4.7;cyl(woods,x,1.7,z,.055,.08,3.5,dark);box(woods,x+j*.63,3,z,1.24,.75,
 batch(earth);batch(woods)
 const R=30,tiles=[],bands=['Наст','Ледник','Синий лёд','Полярный лёд','Вечный лёд','Сердце горы'],multipliers=[1,4,15,55,180,560],prices=[2,5,12,26,55,110]
 const storage='volcano.expedition.4'
-function fresh(){return {money:0,load:0,value:0,gear:0,pack:0,dyn:3,launcher:false,rounds:0,damage:[],sold:0,sound:true,time:0,won:false,cycle:1}}
+function fresh(){return {money:0,load:0,value:0,gear:0,pack:0,dyn:0,launcher:false,rounds:0,damage:[],sold:0,sound:true,time:0,won:false,cycle:1}}
 // An online expedition has a session-only identity. Never load its world from solo storage.
 const coopBoot=(()=>{try{const s=JSON.parse(sessionStorage.getItem('volcano.coop.session.v1')||'null'),room=new URL(location.href).searchParams.get('room');if(!s?.token||!room||String(s.code).toUpperCase()!==room.toUpperCase())return 0;const target=JSON.parse(sessionStorage.getItem('volcano.coop.stage')||'null');return Math.max(1,Math.min(3,Number(target?.code===s.code?target.level:s.level)||1))}catch{return 0}})()
 let coopSuppressSolo=!!coopBoot
@@ -350,12 +350,23 @@ mk(geom(),paint)
 function getTile(x,z){
 let r=hypot(x,z),j=floor((R-r)/step);if(j<0||j>=rows)return null
 let row=rowList[j],n=row.length;return row[(Math.round(atan2(x,z)*n/TAU-.5*(j%2))+n)%n]}
-const life=o=>stage===1?[4,22,112][o.l]*multipliers[o.b]:stage===2?[16,24,36,58,87][o.l]*[1,2,4,7,11,17][o.b]*(coopSuppressSolo?1:480):[18,28,43,62,82,110,147][o.l]*[1,2,3,5,8,12][o.b]*(coopSuppressSolo?1:5800*Math.max(1,data.cycle-2))
+// The same original durability curve is authoritative for both campaigns.
+// In co-op, cycle is the map number (1..3); later solo repeats retain their multiplier.
+const life=o=>stage===1?[4,22,112][o.l]*multipliers[o.b]:stage===2?[16,24,36,58,87][o.l]*[1,2,4,7,11,17][o.b]*480:[18,28,43,62,82,110,147][o.l]*[1,2,3,5,8,12][o.b]*5800*Math.max(1,coopSuppressSolo?1:data.cycle-2)
+const isVein=o=>!!o&&o.i>0&&((Math.imul(o.i+97*stage,37)>>>0)%113===7)
+const veinValue=o=>isVein(o)?3*prices[o.b]*valueFactor:0
 function thickness(o){return o&&o.l<layers?(1.4-.94*o.l/(layers-1))+o.t*.13:0}
 function ground(x,z){let r=hypot(x,z);return terrain(r,atan2(x,z))+thickness(getTile(x,z))}
 function drawTile(o){
 if(!writing)o.start=offset;else offset=o.start
-if(o.l===layers){positions.fill(0,offset,o.end);return}
+if(o.l===layers){
+ // Every live tile writes exactly 120 vertices = 360 float coordinates.
+ // Reserve the same slot for depleted tiles so loading a drilled-through
+ // world never lets a later redraw overwrite a neighboring ice tile.
+ if(!writing){o.end=offset+360;while(offset<o.end){positions[offset]=0;colors[offset++]=0}}
+ else{positions.fill(0,o.start,o.end);colors.fill(0,o.start,o.end);offset=o.end}
+ return
+}
 let {a,r,da,b,l,t}=o,h=thickness(o),a0=a-da*.992,a1=a+da*.992,r1=r-step
 let corners=(u,v,w,y)=>[polar(u,a0+w,y),polar(u,a1-w,y),polar(v,a1-w,y),polar(v,a0+w,y)]
 let bottom=corners(r,r1,0,-.32),mid=corners(r,r1,0,h-.11),top=corners(r-.065,r1+.065,da*.095,h)
@@ -366,12 +377,12 @@ quad(bottom[i],bottom[j],mid[j],mid[i],low,low,high,high)
 quad(mid[i],mid[j],top[j],top[i],high,white,white,high)}
 quad(...top,high,high,white,high)
 const at=(u,v)=>{let p=farPoint(farPoint(top[0],top[1],u),farPoint(top[3],top[2],u),v);p[1]+=.035;return p}
-let glint=t>.6?0xe9ffff:high
+let glint=isVein(o)?0xffdc8d:t>.6?0xe9ffff:high
 triangle(at(.05,.14),at(.1,.56),at(.24,.74),glint)
 triangle(at(.12,.12),at(.27,.48),at(.29,.42),glint)
 let faceAt=(u,v)=>{let p=farPoint(farPoint(bottom[0],bottom[1],u),farPoint(mid[0],mid[1],u),v);p[0]+=.009*sin(a);p[2]+=.009*cos(a);return p}
 triangle(faceAt(.04,.95),faceAt(.07,.56),faceAt(.17,.95),white)
-triangle(faceAt(.19,.94),faceAt(.11,.64),faceAt(.26,.94),high)
+triangle(faceAt(.19,.94),faceAt(.11,.64),faceAt(.26,.94),isVein(o)?0x9df4d9:high)
 let n=Math.ceil(o.hp/life(o)*6)
 for(let k=0;k<6;k++){
 let ang=k*2.4,q=.5+sin(ang)*.46,v=.5+cos(ang)*.46
@@ -865,7 +876,7 @@ $('list').insertAdjacentHTML('beforeend','<p>Прицелься по пункт�
 function help(){
 if(coopSuppressSolo&&window.VolcanoGame){window.VolcanoGame.help();return}
 openMenu('help','Разбуди вулкан')
-$('body').innerHTML='<p>Освободи от льда весь вулкан. Снято <b>'+fmt(cleared)+' из '+fmt(tiles.length*layers)+'</b> слоёв. Этап '+stage+' из 3. Слоёв на участке — '+layers+'.</p><h2>Добыча и торговля</h2><p>Иди к горе. Наведи прицел на лёд и удерживай ЛКМ. Начни с голубого льда у подножия. Тёмный лёд оставь для мощных инструментов. Поднимайся по склону пешком. Если последний удар или взрыв дал больше льда, чем помещается в рюкзак, излишек добавится к продаже как бонус.</p><p>Подойди к Фёдору под бирюзовой вывеской, нажми E и продай лёд. В магазине с красной крышей можно купить инструмент и рюкзак, улучшить скорость, силу и радиус удара или нанять до трёх помощников.</p><h2>Управление</h2><p>WASD — движение, Shift — бег, пробел — прыжок. Для обзора просто двигай мышь. Нажми W или щёлкни по игре для захвата курсора. Стрелки тоже поворачивают камеру. Esc освобождает курсор. Щелчок по игре возвращает управление.<br><br>1 — инструмент, 2 — динамит, 3 — гранатомёт. ЛКМ — удар или выстрел. E — разговор или магазин. B — лагерь, R — обратно на склон. F — повернуться к ближайшему льду. C — альбом находок. M — музыка и эффекты. H — помощь.</p><p>На телефоне веди пальцем для обзора. Джойстик слева отвечает за движение, ↑ — прыжок, ◎ — найти лёд, ⇄ меняет инструмент, ⌂ переносит в лагерь и обратно. Кнопка удара у зданий открывает торговлю.</p><div class="row"><button id="audio">Музыка и эффекты</button><button id="resume" class="gold">Продолжить</button></div>'
+$('body').innerHTML='<p>Освободи от льда весь вулкан. Снято <b>'+fmt(cleared)+' из '+fmt(tiles.length*layers)+'</b> слоёв. Этап '+stage+' из 3. Слоёв на участке — '+layers+'.</p><h2>Добыча и торговля</h2><p>Иди к горе. Наведи прицел на лёд и удерживай ЛКМ. Начни с голубого льда у подножия голыми руками. Тёмный лёд оставь для мощных инструментов. Золотистые кристаллы отмечают ледяные жилы: за полностью освобождённый участок Фёдор заплатит больше. Динамит покупают в магазине или получают за каждые 10% расчистки. Поднимайся по склону пешком. Если последний удар или взрыв дал больше льда, чем помещается в рюкзак, излишек добавится к продаже как бонус.</p><p>Подойди к Фёдору под бирюзовой вывеской, нажми E и продай лёд. В магазине с красной крышей можно купить инструмент и рюкзак, улучшить скорость, силу и радиус удара или нанять до трёх помощников.</p><h2>Управление</h2><p>WASD — движение, Shift — бег, пробел — прыжок. Для обзора просто двигай мышь. Нажми W или щёлкни по игре для захвата курсора. Стрелки тоже поворачивают камеру. Esc освобождает курсор. Щелчок по игре возвращает управление.<br><br>1 — инструмент, 2 — динамит, 3 — гранатомёт. ЛКМ — удар или выстрел. E — разговор или магазин. B — лагерь, R — обратно на склон. F — повернуться к ближайшему льду. C — альбом находок. M — музыка и эффекты. H — помощь.</p><p>На телефоне веди пальцем для обзора. Джойстик слева отвечает за движение, ↑ — прыжок, ◎ — найти лёд, ⇄ меняет инструмент, ⌂ переносит в лагерь и обратно. Кнопка удара у зданий открывает торговлю.</p><div class="row"><button id="audio">Музыка и эффекты</button><button id="resume" class="gold">Продолжить</button></div>'
 $('audio').onclick=settings
 $('resume').onclick=()=>close()
 }
@@ -929,6 +940,7 @@ function endMovie(){
  movie=false;winTime=-10;plume=0;streamAge=99;streams.visible=true
  streams.children.forEach(m=>m.geometry.setDrawRange(0,Infinity))
  $('hud').hidden=false;$('film').hidden=true;sky.material.uniforms.heat.value=0
+ if(window.VolcanoGame?.finishTransition())return
  win()
 }
 $('skip').onclick=endMovie
@@ -1157,7 +1169,8 @@ if(levels||o.hp>=life(o)){
 let n=min(levels||1,layers-o.l)
 for(let i=0;i<n;i++){amount+=1+o.l;cleared++;o.l++}
 collect(o);o.hp=0
-let value=amount*prices[o.b]*valueFactor
+let extra=o.l===layers?veinValue(o):0,value=amount*prices[o.b]*valueFactor+extra
+if(extra&&!carrier){popup('ЖИЛА +'+fmt(extra)+' ●');say('Ледяная жила • +'+fmt(extra)+' монет при продаже',1800);burst(o.center,7,true,.44);tone(735,1180,.26,.055)}
 if(carrier){carrier.units=(carrier.units||0)+amount;carrier.value+=value}
 else {data.load+=amount;data.value+=value}
 if(cleared===tiles.length*layers&&!data.won){data.won=true;workers.forEach(w=>{deposit(w);w.s.job='rest';w.s.route=[];w.s.timer=1;w.s.id=-1})}
@@ -1169,7 +1182,8 @@ function onDig(amount,point,helper=false){
 if(!amount)return
 eruption(point,amount,helper)
 let milestone=floor(cleared*10/(tiles.length*layers))
-if(milestone>floor((data.bonus||0))&&milestone<10){data.bonus=milestone;data.dyn+=3;if(data.launcher)data.rounds+=2;say('Расчищено '+milestone*10+'% • Запас взрывчатки пополнен!');ding()}
+const reached=min(9,milestone),previous=floor(data.bonus||0)
+if(reached>previous){data.bonus=reached;data.dyn+=3*(reached-previous);if(data.launcher)data.rounds+=2*(reached-previous);say('Расчищено '+reached*10+'% • Запас взрывчатки пополнен!');ding()}
 refresh();if(data.won){save();return}
 if(helper)return
 popup('+'+amount+' ❄')
@@ -1261,7 +1275,7 @@ else if(!aim&&hypot(x,z)<33&&cleared<9)msg='Посмотри вниз на го�
 else if(!aim&&cleared>tiles.length*layers*.87&&!mobile)msg='<kbd>F</kbd> Найти ближайший лёд'
 if(aim&&!mode&&near<0){
 let o=aim.o,h=life(o),n=Math.ceil((h-o.hp)/current()[2])
-info=bands[o.b]+' • '+(o.l+1)+'/'+layers+'  <b>'+fmt(h-o.hp)+' / '+fmt(h)+'</b><div class="bar"><div style="width:'+100*(h-o.hp)/h+'%"></div></div>'
+info=(isVein(o)?'<em>Ледяная жила +'+fmt(veinValue(o))+' ●</em><br>':'')+bands[o.b]+' • '+(o.l+1)+'/'+layers+'  <b>'+fmt(max(0,h-o.hp))+' / '+fmt(h)+'</b><div class="bar"><div style="width:'+100*(h-o.hp)/h+'%"></div></div>'
 if(n>16&&!full)msg='Прочный лёд • Лучше взять инструмент помощнее'
 }
 if(info!==lastInfo){$('info').innerHTML=info;$('info').hidden=!info;lastInfo=info}
@@ -1279,11 +1293,13 @@ rig.rotation.order='YXZ';rig.rotation.set((long?.095:-.07)-punch*(f?.18:long?.08
 if(spin&&time-hitAt<duration)spin.rotation.z+=frameStep*23
 if(tip)tip.scale.setScalar(.27+.022*sin(time*5))
 }}
-let last=performance.now(),nextSave=0,frameStep=0,finalPlayed=data.won
+let last=performance.now(),nextSave=0,frameStep=0,finalPlayed=data.won,lobbyFrame=-Infinity
 function loop(now){
  requestAnimationFrame(loop)
  let dt=clamp((now-last)/1000,0,.075);last=now
  if(paused||portrait()||document.hidden)return
+ if(window.VolcanoCoop?.menuOpen){if(now-lobbyFrame<118)return;lobbyFrame=now;dt=0}
+
  frameStep=dt;time+=dt
  if(!movie){
   if(started)data.time+=dt
@@ -1310,7 +1326,7 @@ function loop(now){
 build();refresh();requestAnimationFrame(loop)
 </script>
 
-<script src="./coop.js"></script>
-<script src="./game-coop.js"></script>
-<script src="./visuals.js"></script>
+<script src="./coop.js?v=2"></script>
+<script src="./game-coop.js?v=2"></script>
+<script src="./visuals.js?v=2"></script>
 </html>

@@ -1,7 +1,16 @@
 {
-  "name":"volcano-ice-frontier-coop","version":"1.0.0","private":true,
-  "description":"Разбуди вулкан — совместная экспедиция на двоих",
-  "scripts":{"start":"node server.js","test":"node --test"},
-  "engines":{"node":">=20"},
-  "dependencies":{"ws":"8.18.3"}
+  "name": "volcano-ice-frontier-coop",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Разбуди вулкан — совместная экспедиция на двоих",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  }
 }

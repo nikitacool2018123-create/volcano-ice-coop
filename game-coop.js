@@ -5,9 +5,9 @@
   'use strict';
   if (typeof THREE === 'undefined' || typeof tiles === 'undefined' || !window.VolcanoCoop) return;
   const net = window.VolcanoCoop;
-  let state = null, joined = false, switching = false, firstSpawn = true;
+  let state = null, joined = false, switching = false, firstSpawn = true, transitionTimer=0;
   let lastPoseSent = -10, lastPose = null, lastPartnerCheck = -1;
-  const peers = new Map(), flights=[];
+  const peers = new Map(), flights=[], veinCount=tiles.filter(isVein).length;
   let lastCoin=0;
   const keysInv = ['money','load','value','gear','pack','dyn','rounds','sold'];
   const getRoom = () => String(net.roomCode || '');
@@ -52,10 +52,6 @@
       box(leg,0,-.24,0,.25,.48,.27,0x385267);box(leg,0,-.58,-.03,.28,.23,.34,black);batch(leg);legs.push(leg);
       const arm=group(root);arm.position.set(.38*side,1.35,0);
       box(arm,0,-.24,0,.19,.46,.21,suit);box(arm,0,-.50,-.018,.2,.20,.22,black);
-      if(side===1){
-        const shaft=box(arm,0,-.52,-.18,.055,.065,.57,0x8d6645);shaft.rotation.x=-.23;
-        box(arm,0,-.53,-.44,.36,.078,.08,0xb6d0db);
-      }
       batch(arm);arms.push(arm);
     }
     const display=member(id)?.name||'Напарник', texture=labelTexture(display);
@@ -64,8 +60,36 @@
     root.visible=false;
     const reticle=mk(new T.RingGeometry(.12,.158,16),new T.MeshBasicMaterial({color:suit,transparent:true,opacity:.9,side:T.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
     reticle.visible=false;reticle.renderOrder=2;
-    const p={root,arms,legs,label,reticle,aimSpot:new V(),aimOn:false,name:display,goal:new V(),angle:0,walk:0,swing:0,pitch:0,seen:false,last:0};
+    const p={root,arms,legs,label,reticle,aimSpot:new V(),aimOn:false,name:display,goal:new V(),angle:0,walk:0,swing:0,pitch:0,seen:false,last:0,kit:'',gear:0,mode:0,tool:group(arms[1]),machine:group(root)};
+    p.tool.position.set(0,-.49,-.06);
     peers.set(id,p);return p;
+  }
+  function releaseBatches(g){g.traverse(m=>{if(m.isMesh){m.geometry.dispose();m.material.dispose();}});g.clear();}
+  function updatePeerTool(p,id,chosen=p.mode){
+    const gear=state?.inventories?.[id]?.gear||0, m=chosen||0, key=gear+':'+m;
+    if(p.kit===key)return;p.kit=key;p.gear=gear;p.mode=m;
+    releaseBatches(p.tool);releaseBatches(p.machine);p.machine.visible=false;
+    const g=p.tool,steel=0xb7c9d8,wood=0x906244;
+    if(m===1){for(let i=-1;i<=1;i++)cyl(g,i*.057,-.10,-.19,.055,.055,.29,0xe44d32,7).rotation.x=1.2;
+      box(g,0,-.08,-.19,.205,.065,.092,0x293246);batch(g);return;}
+    if(m===2){cyl(g,0,.045,-.34,.092,.092,.62,0x485649,10).rotation.x=PI/2;
+      cyl(g,0,.045,-.63,.118,.118,.078,0xb97638,10).rotation.x=PI/2;batch(g);return;}
+    if(!gear)return; // fists are visible, no fictional mining equipment.
+    if(gear>=9){const c=[0xf8a316,0xe8481f,0x4277ff,0xa16afa,0xff381e,0x20cacc,0x98b5cc,0xffbf19][gear-9]||0x63c9d9, b=p.machine;
+      box(b,0,.34,0,1.52,.42,1.73,c);box(b,0,.63,.15,1.03,.14,1.03,0x27354a);
+      for(let i of [-1,1]){box(b,i*.86,.26,0,.34,.45,1.66,0x263543);
+        box(b,i*.67,.62,-.78,.14,.24,1.06,c);}
+      cyl(b,0,.34,-1.39,.22,.22,1.52,0x343944,12).rotation.z=PI/2;
+      for(let i=0;i<9;i++)box(b,-.65+i*.16,.35,-1.39,.06,.52,.11,c).rotation.x=i*.7;
+      batch(b);b.visible=true;return;}
+    if(gear>=5){box(g,0,.045,-.29,.18,.17,.41,[0xfca125,0xa9aeb8,0xe8513b,0x37d7e8][gear-5]);
+      cyl(g,0,.045,-.55,.09,.12,.19,steel,8).rotation.x=PI/2;cyl(g,0,.045,-.72,.017,.08,.24,steel,7).rotation.x=-PI/2;batch(g);return;}
+    box(g,0,-.02,-.20,.051,.056,gear===1?.37:.53,gear>=3?wood:steel);
+    if(gear===1)orb(g,0,-.025,-.41,.075,.035,.115,steel);
+    else if(gear===2){box(g,0,0,-.44,.16,.037,.08,steel);for(let i=0;i<4;i++)box(g,(i-1.5)*.042,0,-.51,.018,.032,.104,steel);}
+    else if(gear===3){box(g,0,-.01,-.47,.26,.13,.13,steel);box(g,-.14,-.01,-.47,.046,.16,.16,0x566a77);}
+    else{box(g,0,-.012,-.47,.11,.087,.11,0xc57939);for(let sign of [-1,1])cyl(g,sign*.115,-.012,-.47,.014,.065,.24,steel,6).rotation.z=-sign*1.79;}
+    batch(g);
   }
   function dropPeer(id) {
     const p=peers.get(id);if(!p)return;
@@ -76,14 +100,14 @@
   }
   function poseLocal(force=false) {
     if(!net.ready||switching||!joined)return;
-    const now=performance.now()/1000, pkt={x,y,z,yaw,pitch,mode};
+    const now=performance.now()/1000, pkt={x,y,z,yaw,pitch,mode,level:stage};
     if(!force && (now-lastPoseSent<.10 || (lastPose && now-lastPoseSent<1.4 && lastPose.mode===mode && Math.abs(x-lastPose.x)+Math.abs(z-lastPose.z)+Math.abs(y-lastPose.y)<.018 && Math.abs(yaw-lastPose.yaw)+Math.abs(pitch-lastPose.pitch)<.015)))return;
     net.sendPose(pkt,force); lastPose=pkt;lastPoseSent=now;
   }
   function onPeer(raw) {
     if(!joined||switching||!raw||raw.id===net.selfId||!raw.id||![raw.x,raw.y,raw.z,raw.yaw].every(Number.isFinite))return;
     const p=peers.get(raw.id)||makePeer(raw.id);
-    p.goal.set(raw.x,raw.y-1.95,raw.z);p.angle=raw.yaw;p.pitch=raw.pitch||0;
+    updatePeerTool(p,raw.id,raw.mode||0);p.goal.set(raw.x,raw.y-(p.gear>=9&&!p.mode?2.87:1.95),raw.z);p.angle=raw.yaw;p.pitch=raw.pitch||0;
     if(!p.seen||p.root.position.distanceToSquared(p.goal)>120){p.root.position.copy(p.goal);p.root.rotation.y=p.angle;}
     p.seen=true;p.last=performance.now();p.root.visible=true;
     const cp=Math.cos(p.pitch),dx=-Math.sin(p.angle)*cp,dy=Math.sin(p.pitch),dz=-Math.cos(p.angle)*cp;
@@ -116,13 +140,13 @@
     poseLocal();
     const now=performance.now()/1000;stepFlights(now);
     if(now-lastPartnerCheck>.5){lastPartnerCheck=now;syncMembers();}
-    for(const p of peers.values()){
-      if(!p.seen)continue;
+    for(const [id,p] of peers){
+      if(!p.seen)continue;updatePeerTool(p,id);
       const dist=p.root.position.distanceTo(p.goal), f=1-Math.exp(-dt*16);
       p.root.position.lerp(p.goal,f);const d=p.angle-p.root.rotation.y;
       p.root.rotation.y+=Math.atan2(Math.sin(d),Math.cos(d))*f;
       p.walk+=dt*Math.min(13,dist*13);
-      const stride=Math.sin(p.walk)*Math.min(.55,dist*1.8);
+      const stride=p.gear>=9&&!p.mode?0:Math.sin(p.walk)*Math.min(.55,dist*1.8);
       p.legs[0].rotation.x=stride;p.legs[1].rotation.x=-stride;
       p.arms[0].rotation.x=-stride*.6;
       const swing=Math.max(0,1-(now-p.swing)/.38);
@@ -133,9 +157,9 @@
   }
   function hud() {
     if(!state)return;
-    const goal=Math.max(1,state.goal||1), done=Math.min(goal,state.cleared||0),pct=Math.min(100,Math.floor(1000*done/goal)/10);
+    const goal=tiles.length*layers,done=Math.min(goal,state.cleared||0),pct=Math.min(100,Math.floor(10000*done/goal)/100);
     $('progress').querySelector('span').textContent='ЭКСПЕДИЦИЯ ВДВОЁМ   •   '+stage+' / 3   •   '+levels[stage-1];
-    $('excavated').textContent='Общая цель: '+fmt(done)+' / '+fmt(goal)+' слоёв';
+    $('excavated').textContent='Снято '+fmt(done)+' / '+fmt(goal)+' • Осталось '+fmt(goal-done);
     $('percent').textContent=pct+'%';$('fill').style.width=pct+'%';
   }
   const surface = tile => new V(tile.center.x,ground(tile.center.x,tile.center.z)+.03,tile.center.z);
@@ -150,11 +174,12 @@
     }
   }
   function applyFull(damage) {
-    const dict=damage||{};
+    const dict=damage||{};let changed=false;
     for(const o of tiles){
-      const entry=dict[o.i];if(entry)setTile(o.i,Number(entry[0]),Number(entry[1]),false);
-      else if(o.l||o.hp)setTile(o.i,0,0);
+      const entry=dict[o.i],l=entry?Number(entry[0]):0,hp=entry?Number(entry[1]):0;
+      if(l!==o.l||hp!==o.hp){setTile(o.i,l,hp,false,true);drawTile(o);changed=true;}
     }
+    if(changed)for(const a of Object.values(glacier.geometry.attributes)){a.clearUpdateRanges?.();a.needsUpdate=true;}
     for(const r of relics)if(data.found.includes(r.o.relic)&&r.start<0){r.start=0;}
   }
   function animateCoin(n){
@@ -204,7 +229,12 @@
       if(own){if(amount){popup('+'+amount+' ❄');tone(940,340,.14,.047);}else if(!ex)popup('−'+fmt(e.power||current()[2])+' прочности');}
       else if(e.teamCoins)animateCoin(e.teamCoins);
       if(e.team){burst(v,8,true,.37);say('Совместный удар • +25% урона',1200);}
-      else if(own&&data.load>=capacity())say('Рюкзак полон. Вернись к Фёдору в лагерь.');
+      if(e.veinCoins>0){burst(v,8,true,.52);if(own){popup('ЖИЛА +'+fmt(e.veinCoins)+' ●');say('Ледяная жила: +'+fmt(e.veinCoins)+' монет при продаже',2100);}tone(735,1180,.22,.045);}
+      else if(!e.team&&own&&data.load>=capacity())say('Рюкзак полон. Вернись к Фёдору в лагерь.');
+      if(e.milestone!=null&&e.milestone!==false){
+        const step=typeof e.milestone==='number'?(e.milestone<=9?e.milestone*10:e.milestone):0;
+        if(step>0&&step<100){say('Расчищено '+step+'% • Динамит для обоих игроков',2700);ding();}
+      }
     }
     if(own&&(e.kind==='buy'||e.kind==='sell')){
       ding();if(e.kind==='sell'){animateCoin(e.amount);if(menu==='trade')close(false);say('Лёд продан • '+fmt(data.money)+' монет в кошельке');}
@@ -212,10 +242,27 @@
     }
   }
   function resetPose() {
-    x=net.selfId==='p2'?.95:-.95;z=31.7;
+    x=net.selfId==='p2'?.95:-.95;z=31.35;
     y=ground(x,z)+1.95;vy=0;onFloor=true;
-    yaw=net.selfId==='p2'?.12:-.12;pitch=-.26;
+    yaw=net.selfId==='p2'?.12:-.12;pitch=-.30;
     returnSpot=null;near=-1;mode=0;started=true;resetControls();face();cam.position.set(x,y,z);
+  }
+  function finishTransition(){
+    if(!switching)return false;
+    clearTimeout(transitionTimer);location.reload();return true;
+  }
+  function clearedStageCinema(s,e){
+    for(const o of tiles){if(o.l===layers)continue;o.l=layers;o.hp=0;drawTile(o);}
+    for(const a of Object.values(glacier.geometry.attributes)){a.clearUpdateRanges?.();a.needsUpdate=true;}
+    cleared=tiles.length*layers;
+    state={...state,cleared,goal:cleared};
+    for(const f of flights){f.g.removeFromParent();f.spark.material.dispose();}flights.length=0;
+    if(menu)close(false);
+    refresh();hud();startMovie();
+    $('filmTitle').textContent=levels[stage-1]+' • 100% • '+levels[s.level-1]+' далее';
+    // A background/portrait tab may not receive animation frames: the same
+    // authoritative next-level welcome still happens without waiting forever.
+    transitionTimer=setTimeout(finishTransition,10200);
   }
   function onSync(detail) {
     const s=detail?.state, raw=detail?.raw||{},e=detail?.event||raw.event;
@@ -225,14 +272,13 @@
     if(first){if(Array.isArray(s.found))data.found=[];else restoreFinds();}
     if(s.level!==stage || dirtySolo){
       switching=true;cancelAttack();rememberStage(s.level);
-      if(!first&&s.level!==stage){
-        rememberFinds();ding();
-        say('Этап пройден вдвоём! Впереди: '+levels[s.level-1],2300);
-        const point=new V(x,ground(x,z),z);eruption(point,10);discharge(1.2,90);
+      if(!first&&s.level===stage+1&&e?.levelChanged&&e.completedGoal===tiles.length*layers){
+        if(Array.isArray(s.found)){data.found=s.found.slice();rememberFinds();}
+        ding();clearedStageCinema(s,e);return;
       }
-      // The original has stage-specific static GPU buffers, sky and mountain. Rebuild
-      // through its native boot path, then reattach to the same room and player slot.
-      setTimeout(()=>location.reload(),!first&&s.level!==stage?1050:30);return;
+      // Full new stage is a separate deterministic original geometry. Rejoin
+      // after rebuilding; room and slot token survive across page loads.
+      transitionTimer=setTimeout(()=>location.reload(),30);return;
     }
     state=s;
     const inv=s.inventories?.[net.selfId];
@@ -256,8 +302,11 @@
       poseLocal(true);
     }
     if(oldGear!==data.gear||oldMode!==mode)build();
-    if(first&&data.won){finalPlayed=false;}
-    if(e)accepted(e,raw.tiles);
+    if(data.won){
+      if(first)finalPlayed=false;
+      for(const f of flights){f.g.removeFromParent();f.spark.material.dispose();}flights.length=0;
+    }
+    if(e&&!data.won)accepted(e,raw.tiles);
     refresh();hud();syncMembers();
   }
   function trigger() {
@@ -294,20 +343,20 @@
   function sell(){if(net.ready&&!switching){poseLocal(true);net.sendAction('sell',{});}}
   function showVictory() {
     openMenu('win','Экспедиция завершена!');
-    $('body').innerHTML='<p>Вы вдвоём разбудили все три вулкана. Полярная ночь озарена лавой!</p><div class="row"><button id="coopReplayFilm">Повторить извержение</button><button class="gold" id="coopStay">Остаться у кратера</button></div>';
+    $('body').innerHTML='<p>Вы вдвоём разбудили все три вулкана, освободив каждый ледяной участок. Полярная ночь озарена лавой!</p><div class="row"><button id="coopReplayFilm">Повторить извержение</button><button class="gold" id="coopStay">Остаться у кратера</button></div>';
     $('coopReplayFilm').onclick=resetForReplay;$('coopStay').onclick=()=>close(false);
   }
   function help(){
     openMenu('help','Памятка • Экспедиция вдвоём');
-    $('body').innerHTML='<p><b>Общая цель этапа: '+fmt(state?.goal||0)+' слоёв льда.</b> Оба игрока разрушают одну гору. Одновременные удары по одному участку получают бонус. Этапы и финальное извержение общие, снаряжение и рюкзаки личные.</p><p>ЛКМ или кнопка удара — добывать. 1 — инструмент, 2 — динамит, 3 — гранатомёт. F поможет навести взгляд на лёд. Ходьба — WASD, пробел — прыжок; на телефоне используй джойстик и свайпы в альбомном режиме.</p><p>B — в лагерь. Фёдор под бирюзовой вывеской скупает лёд, справа находится магазин. Для взаимодействия нажми E или кнопку действия. R возвращает со стоянки на склон.</p><div class="row"><button class="gold" id="coopHelpClose">Продолжить</button></div>';
+    $('body').innerHTML='<p><b>Общая цель этапа: '+fmt(state?.goal||0)+' слоёв льда.</b> Освободите весь вулкан, слой за слоем. На старте у обоих кулаки, пустые рюкзаки и нет динамита; инструменты и взрывчатка покупаются у магазина. Каждые 10% расчистки дают обоим запас динамита. Одновременные удары по одному участку получают бонус. Золотистые кристаллы отмечают жилы; последний слой даёт дополнительную стоимость при продаже. Этапы и извержения общие, монеты, снаряжение и рюкзаки личные.</p><p>ЛКМ или кнопка удара — добывать. 1 — инструмент, 2 — динамит, 3 — гранатомёт. F поможет навести взгляд на лёд. Ходьба — WASD, пробел — прыжок; на телефоне используй джойстик и свайпы в альбомном режиме.</p><p>B — в лагерь. Фёдор под бирюзовой вывеской скупает лёд, справа находится магазин. Для взаимодействия нажми E или кнопку действия. R возвращает со стоянки на склон.</p><div class="row"><button class="gold" id="coopHelpClose">Продолжить</button></div>';
     $('coopHelpClose').onclick=()=>close(false);
   }
-  window.VolcanoGame=Object.freeze({tick,trigger,buy,sell,hud,showVictory,help,
+  window.VolcanoGame=Object.freeze({tick,trigger,buy,sell,hud,showVictory,help,finishTransition,isVein,
     // Read-only diagnostics, useful when testing two browser tabs via DevTools.
     diagnostics:()=>({online:joined,ready:!!net.ready,level:stage,cleared,goal:state?.goal||0,
       self:net.selfId,peers:[...peers.keys()],rev:state?.rev||0,pose:{x,y,z,yaw,pitch},
       aimedTile:aim?.o?.i??null,changedTiles:data.damage.filter(Boolean).length,
-      money:data.money,load:data.load,value:data.value,gear:data.gear,pack:data.pack})});
+      money:data.money,load:data.load,value:data.value,gear:data.gear,pack:data.pack,dyn:data.dyn,launcher:data.launcher,rounds:data.rounds,tiles:tiles.length,layers,veins:veinCount,transitioning:switching})});
   document.addEventListener('volcano:sync',e=>onSync(e.detail));
   document.addEventListener('volcano:peer',e=>onPeer(e.detail));
   document.addEventListener('volcano:menu',e=>{if(e.detail?.open){if(!joined&&!coopBoot)save();resetControls();freeCursor();}});
